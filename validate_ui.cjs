@@ -2,7 +2,8 @@ const {spawn}=require('node:child_process');const fs=require('node:fs');const pa
 const root=__dirname, out=path.join(root,'验收'); fs.mkdirSync(out,{recursive:true});
 fs.mkdirSync(path.join(root,'data'),{recursive:true});
 const work=fs.mkdtempSync(path.join(root,'data','qa-ui-'));const port=Number(process.env.TALENTDESK_QA_PORT||8766);
-const child=spawn('python',['-u',path.join(root,'app.py'),'--port',String(port),'--db',path.join(work,'ui.sqlite')],{cwd:root,windowsHide:true,stdio:'pipe'});
+const simulation=process.env.TALENTDESK_SIM==='1';
+const child=spawn('python',['-u',path.join(root,'app.py'),'--port',String(port),'--db',path.join(work,'ui.sqlite'),...(simulation?['--simulate']:[])],{cwd:root,windowsHide:true,stdio:'pipe'});
 const browser=spawn(process.env.TALENTDESK_BROWSER||'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',['--headless=new','--disable-gpu','--disable-background-networking','--no-first-run','--no-default-browser-check','--remote-debugging-address=127.0.0.1','--remote-debugging-port=0','--user-data-dir='+path.join(work,'edge'),'--window-size=1440,1000','about:blank'],{windowsHide:true,stdio:'ignore'});
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function wait(fn,msg){for(let i=0;i<80;i++){try{if(await fn())return;}catch{};await sleep(200)}throw Error(msg)}
@@ -16,7 +17,15 @@ const ev=async expression=>{const r=await cmd('Runtime.evaluate',{expression,awa
 const click=s=>ev('document.querySelector('+JSON.stringify(s)+').click()');const has=t=>ev('document.body.innerText.includes('+JSON.stringify(t)+')');
 const ensure=t=>wait(()=>has(t),'Missing UI text: '+t);
 async function screenshot(name){const r=await cmd('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});fs.writeFileSync(path.join(out,name+'.png'),Buffer.from(r.data,'base64'))}
-await cmd('Page.enable');await cmd('Runtime.enable');await cmd('Emulation.setDeviceMetricsOverride',{width:1440,height:1000,deviceScaleFactor:1,mobile:false});await cmd('Page.navigate',{url:'http://127.0.0.1:'+port+'/'});await ensure('登录经营工作台');await click('#login-form button[type=submit]');await ensure('¥50,000');await screenshot('01-经营总览');
+await cmd('Page.enable');await cmd('Runtime.enable');await cmd('Emulation.setDeviceMetricsOverride',{width:1440,height:1000,deviceScaleFactor:1,mobile:false});await cmd('Page.navigate',{url:'http://127.0.0.1:'+port+'/'});await ensure('登录经营工作台');await click('#login-form button[type=submit]');if(simulation){
+  await ensure('年度模拟');await ensure('模拟·青柠');
+  await screenshot('11-年度模拟');
+  await click('.nav [data-id=creators]');await ensure('共 30 位达人');
+  await click('[data-act=creator-detail][data-id=SIM-D01]');await ensure('全年记录');
+  await click('[data-act=reset-sim]');await click('[data-act=confirm-sim]');await ensure('已恢复年度模拟数据');
+  assert.equal(errors.length,0,errors.join(';'));ws.close();console.log('PASS: annual simulation UI, history and reset');return;
+}
+await ensure('¥50,000');await screenshot('01-经营总览');
 assert(await has('¥14,000'));assert(await has('¥12,000'));
 await click('.nav [data-id="creators"]');await ensure('阿岚体态课');await screenshot('02-达人列表');await click('[data-act="creator-detail"][data-id="D001"]');await ensure('关联平台账号');await screenshot('03-达人档案');
 await click('.nav [data-id="content"]');await ensure('内容中心');await screenshot('04-内容看板');await click('[data-act="content-view"][data-id="calendar"]');await ensure('交付日历');await screenshot('05-内容日历');

@@ -24,6 +24,14 @@ A local-first interactive prototype for managing creators, multi-platform accoun
 
 ![内容看板](docs/screenshots/content-board.png)
 
+## 年度模拟版
+
+双击 simulate.cmd（端口 18766）。使用独立的 data/simulation.sqlite，时间基准为 2026-12-31。负责人可通过页面上的重置按钮恢复初始状态，模拟库中的手工修改、历史导入及先前审计会被清除。请勿放入真实数据。普通版和原始报表版继续使用各自数据库。
+
+固定种子生成 30 位达人、70 个账号、每月 250 条作品、200 笔商单和 50 个品牌。前六位达人的档案备注标记测试情景。月末粉丝记录见达人详情。作品采用统一模拟指标，视频号收藏保持未知。收款到期日单列，和交付日分开。生成规则只用于测试，不能作为行业基准。参考 [Faker](https://github.com/joke2k/faker)（MIT）的固定种子思路，独立使用 Python 标准库实现。
+
+运行 python validate_simulation.py 校验关联和隔离。设置环境变量 TALENTDESK_SIM=1 后运行 node validate_ui.cjs 可验证模拟入口。
+
 ## 快速开始
 
 Python 3.10+（开发验证使用 3.12），无需 Node 前端构建步骤或数据库服务器。

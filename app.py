@@ -78,11 +78,21 @@ def seed():
             metrics.append(dict(date=f'2026-12-{day:02}',creator=a['creator'],platform=a['platform'],account=a['id'],work=f'WORK-{j+1:02}-{k+1:02}',title=['基础动作拆解','一周训练计划','日常训练小技巧','内容复盘','训练常见误区'][k],views=v,likes=int(v*.052),comments=int(v*.004),saves=int(v*.013),source='演示数据'))
     return dict(creators=creators,accounts=accounts,deals=ds,tasks=tasks,ledger=ledger,metrics=metrics,imports=[],audit=[],revision=0)
 class Store:
-    def __init__(self,path):
+    def __init__(self,path,simulate=False):
+        self.simulate=simulate
+        if simulate and Path(path).name!='simulation.sqlite':
+            raise ValueError('模拟模式只允许使用专用数据库')
         self.path=Path(path);self.path.parent.mkdir(parents=True,exist_ok=True)
         with self.connect() as c:
             c.execute('CREATE TABLE IF NOT EXISTS demo_state (id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL)')
-            c.execute('INSERT OR IGNORE INTO demo_state VALUES(1,?)',(json.dumps(seed(),ensure_ascii=False),))
+            row=c.execute('SELECT body FROM demo_state WHERE id=1').fetchone()
+            if simulate:
+                from simulation import generate, VERSION
+                if row and json.loads(row[0]).get('simulation')!=VERSION:
+                    raise ValueError('数据库不属于当前模拟版本')
+            if not row:
+                initial=generate() if simulate else seed()
+                c.execute('INSERT INTO demo_state VALUES(1,?)',(json.dumps(initial,ensure_ascii=False),))
     @contextmanager
     def connect(self):
         c=sqlite3.connect(self.path,timeout=8)
@@ -95,7 +105,18 @@ class Store:
         with LOCK,self.connect() as c:
             c.execute('BEGIN IMMEDIATE')
             s=json.loads(c.execute('SELECT body FROM demo_state WHERE id=1').fetchone()[0])
-            result=mutate(s,action,body,role)
+            if action=='reset_simulation':
+                from simulation import generate, VERSION
+                if not self.simulate or role!='admin' or s.get('simulation')!=VERSION:
+                    raise PermissionError('仅模拟库负责人可重置')
+                if body.get('revision')!=s['revision']:
+                    raise ValueError('数据已变化，请刷新后重新确认')
+                previous=s['revision']
+                s=generate()
+                s['revision']=previous
+                result={'message':'已恢复年度模拟数据'}
+            else:
+                result=mutate(s,action,body,role)
             s['revision']+=1
             s['audit'].insert(0,dict(date=dt.datetime.now().isoformat(timespec='seconds'),action=action,role=role,detail=result.get('message','')))
             s['audit']=s['audit'][:300]
@@ -261,7 +282,7 @@ def inspect_import(s,p):
     return {'new':new,'duplicates':duplicates,'errors':errors,'total':max(0,len(rows)-1)}
 def visible(s,role):
     s=json.loads(json.dumps(s))
-    s['role']=role;s['date']=today()
+    s['role']=role;s['date']='2026-12-31' if s.get('simulation') else today()
     if role!='admin':
         for d in s['deals']:
             for key in ('quote','confirmed','confirmedDate'): d.pop(key,None)
@@ -316,10 +337,11 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:
             print('request error:',type(e).__name__,flush=True)
             return self.send(500,{'error':'内部处理失败，请检查文件或重试'})
-def serve(port,db,open_browser=False):
-    server=ThreadingHTTPServer(('127.0.0.1',port),Handler);server.store=Store(db)
+def serve(port,db,open_browser=False,simulate=False):
+    server=ThreadingHTTPServer(('127.0.0.1',port),Handler);server.store=Store(db,simulate)
     if open_browser:threading.Timer(.5,lambda:webbrowser.open(f'http://127.0.0.1:{port}/')).start()
     print(f'MCN pilot ready: http://127.0.0.1:{port}/',flush=True);server.serve_forever()
 if __name__=='__main__':
-    parser=argparse.ArgumentParser();parser.add_argument('--port',type=int,default=8765);parser.add_argument('--db',default=str(ROOT/'data'/'demo.sqlite'));parser.add_argument('--open',action='store_true');args=parser.parse_args()
-    serve(args.port,args.db,args.open)
+    parser=argparse.ArgumentParser();parser.add_argument('--port',type=int,default=8765);parser.add_argument('--db',default=str(ROOT/'data'/'demo.sqlite'));parser.add_argument('--open',action='store_true');parser.add_argument('--simulate',action='store_true');args=parser.parse_args()
+    db=Path(args.db).parent/'simulation.sqlite' if args.simulate else args.db
+    serve(args.port,db,args.open,args.simulate)
