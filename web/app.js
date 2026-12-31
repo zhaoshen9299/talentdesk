@@ -55,7 +55,20 @@ $('#view').innerHTML=({dash:dashboard,creators:creators,content:content,deals:de
 const m=$('#month');if(m)m.addEventListener('change',e=>{month=e.target.value;render()});
 const s=$('#search');if(s)s.addEventListener('change',e=>{search=e.target.value;render()});
 const f=$('#finance-deal');if(f)f.addEventListener('change',e=>{financeDeal=e.target.value;render()});
-const file=$('#upload-file');if(file) file.addEventListener('change',async e=>{const f=e.target.files[0];if(!f)return;if(f.size>2e6)return showToast('文件不得超过2MB',true);const reader=new FileReader();reader.onload=()=>{upload={filename:f.name,data:String(reader.result).split(',')[1],result:null};render()};reader.readAsDataURL(f)});
+const file=$('#upload-file');
+if(file) file.addEventListener('change',e=>{
+  const f=e.target.files[0];
+  upload=null;
+  if(!f||f.size>2e6){render();if(f)showToast('文件不得超过2MB',true);return}
+  const reader=new FileReader();
+  reader.onload=()=>{
+    if(!file.isConnected||file.files[0]!==f)return;
+    upload={filename:f.name,data:String(reader.result).split(',')[1],result:null};
+    render()
+  };
+  reader.onerror=()=>{render();showToast('文件读取失败',true)};
+  reader.readAsDataURL(f)
+});
 }
 function trendChart(){
 const m=selectedMetrics(), groups={}; for(const x of m){if(x.views!=null)groups[x.date]=(groups[x.date]||0)+x.views}
@@ -102,9 +115,45 @@ const ds=financeDeal?S.deals.filter(d=>d.id===financeDeal):S.deals,t=totals(ds),
 const rows=ds.map(d=>{let t=totals([d]);return [link(d.title,'deal-detail',d.id),esc(cname(d.creator)),label(d.stage),`¥${fmt(t.rev)}`,`¥${fmt(t.net)}`,`¥${fmt(t.share)}`,`¥${fmt(t.cost)}`,`<span class="${t.profit>=0?'positive':'negative'}">¥${fmt(t.profit)}</span>`,`¥${fmt(t.out)}`,d.stage==='已验收'&&!d.confirmedDate?action('确认收入','confirm-revenue',d.id,'btn small'):['已签约','执行中','待验收','已验收'].includes(d.stage)?action('记流水','ledger-new',d.id,'btn small'):'—'];});
 return title('财务中心','区分合同报价、收入确认、回款、达人分成及直接成本；按整数分核算。',monthPicker()+action('+ 新增流水','ledger-new','','btn primary'))+`<div class="statgrid">${stat('期间确认收入','¥'+fmt(t.rev),'仅已验收后人工确认','¥')}${stat('期间净回款','¥'+fmt(t.net),'回款−退款','↙')}${stat('期间贡献利润','¥'+fmt(t.profit),'收入−分成−直接成本','↑')}${stat('全量应收余额','¥'+fmt(t.out),'不受期间筛选影响','!',t.out>0)}</div><div class="filters"><select class="input" id="finance-deal"><option value="">全部商单</option>${S.deals.map(d=>`<option value="${attr(d.id)}" ${financeDeal===d.id?'selected':''}>${esc(d.title)}</option>`).join('')}</select><span class="tag">贡献利润率 ${percent(t.margin)}</span></div><div class="panel sectiongap"><div class="panelhead"><div><h2>合作经营账本</h2><p>报价不计收入，已结束历史不因归档而消失。公共成本暂不摊销。</p></div></div>${rowTable(['商单','达人','状态','确认收入','净回款','分成','直接成本','贡献利润','全量应收','操作'],rows)}</div>${panel('资金及成本流水','每笔均关联具体商单及达人，可追踪新增回款、退款和直接成本',rowTable(['发生日期','商单','达人','类型','金额','说明'],l.map(x=>[x.date,link(deal(x.deal)?.title||x.deal,'deal-detail',x.deal),esc(cname(deal(x.deal)?.creator)),label(ledgerNames[x.type],x.type==='receipt'?'green':x.type==='refund'?'red':'blue'),`¥${fmt(x.amount)}`,esc(x.note)])))}`;
 }
+function reportControls(r){
+  const p=r.report.platform,o=upload.options||{};
+  const accounts=S.accounts.filter(a=>a.platform===p);
+  return `<div class="sectiongap"><b>已识别 ${esc(p)} · ${r.total} 条作品 · 最多预览 6 条</b>
+    <p>原表无账号及统计范围，请核对后台。发布时间仅用于识别作品。原始数据单独归档，不计入看板。</p>
+    <div class="formgrid">
+      <label>归属账号<select class="input" data-report="account"><option value="">请选择同平台账号</option>${accounts.map(a=>`<option value="${esc(a.id)}" ${a.id===o.account?'selected':''}>${esc(cname(a.creator))} · ${esc(a.id)}</option>`).join('')}</select></label>
+      <label>统计口径<select class="input" data-report="kind"><option value="">请确认</option>${['累计快照','区间数据'].map(k=>`<option ${o.kind===k?'selected':''}>${k}</option>`).join('')}</select></label>
+      ${o.kind==='区间数据'?`<label>统计开始日<input class="input" type="date" data-report="start" value="${esc(o.start||'')}"></label>`:''}
+      <label>统计截止日<input class="input" type="date" data-report="end" value="${esc(o.end||'')}"></label>
+    </div>
+    <p>${p==='视频号'?'按视频ID匹配，推荐与喜欢分列。':'无作品ID，按标题与发布时间匹配，改名可能重复。比率及观看时长单位待确认。'}${p==='小红书'?'最多前 1000 条，曝光与观看量分列。':''} 空缺显示为 —。</p>
+    ${upload.dirty?'请重新预览校验':r.pending.length?'待确认 · '+r.pending.map(esc).join(' / '):''}</div>`
+}
+function reportTable(rows){
+  return rowTable(['源行','发布时间','作品','原始字段与数值'],rows.map(x=>[
+    x.row+(x.duplicate?' · 重复':''),esc(x.published),esc(x.title||'（无描述）'),
+    `<details><summary>${'观看量' in x.fields?'观看量':'播放量'} ${esc(('观看量' in x.fields?x.fields['观看量']:x.fields['播放量'])??'—')} · 查看全部</summary>${Object.entries(x.fields).map(([k,v])=>esc(k)+' '+esc(v??'—')).join('<br>')}</details>`]))
+}
+function reportHistory(){
+  const batches=S.imports.filter(b=>b.checksum);
+  if(!batches.length)return '';
+  return panel('平台原始报表','按批次查看，区间可能重叠，不合计',batches.map(b=>
+    `<details><summary>${esc(b.platform)} · ${esc(b.account)} · ${esc(b.kind)} ${esc(b.start?b.start+' 至 ':'')}${esc(b.end)} · ${esc(b.file)} · 新增 ${b.count} / 重复 ${b.duplicates}</summary>
+    <p>${esc(b.id)} · ${esc(b.collected)} · ${esc(b.encoding)} · v${b.version} · SHA-256 ${esc(b.checksum)}</p>
+    ${reportTable(S.reports.filter(x=>x.batch===b.id))}</details>`).join(''))
+}
+document.addEventListener('change',e=>{
+  const key=e.target.dataset.report;
+  if(!key||!upload)return;
+  upload.options={...upload.options,[key]:e.target.value};
+  if(key==='kind')delete upload.options.start;
+  upload.dirty=true;
+  render();
+});
+
 function dataCenter(){
 const m=selectedMetrics(),r=upload?.result;
-return title('数据中心','使用合法导出的数据文件进行归集，校验达人、账号、日期、作品和重复项。',monthPicker()+action('↓ CSV导入模板','download-template','','btn')+action('↓ 示例数据','download-example','','btn'))+`<div class="statgrid">${stat('有效账号',S.accounts.length,'由达人资料关联','◉')}${stat('作品快照',m.length,'期间去重后作品数','▥')}${stat('有效播放记录',m.filter(x=>x.views!==null).length,'缺失值不视为零','✓')}${stat('期间有效播放',short(statViews(m)),'每作品最新快照合计','▶')}</div><div class="panel sectiongap"><div class="panelhead"><div><h2>导入作品快照</h2><p>支持 CSV（UTF-8/GB18030）和 XLSX，最多 1000 行、2MB；表头固定。</p></div></div><div class="uploadbox"><b style="font-size:16px">选择平台后台导出的数据表</b><br><input id="upload-file" type="file" accept=".csv,.xlsx">${upload?`<div class="tiny">${esc(upload.filename)}</div>`:''}<div class="actions" style="justify-content:center;margin-top:10px">${action('预览校验','preview-import','','btn primary',upload?'':'disabled')}${action('确认入库','commit-import','','btn',r&&!r.errors.length?'':'disabled')}</div></div>${r?`<div style="margin-top:12px" class="note ${r.errors.length?'warn':''}">校验结果：新增 ${r.new} 条 · 重复跳过 ${r.duplicates} 条 · 错误 ${r.errors.length} 条。${r.errors.map(e=>`<div>第 ${e.row} 行：${esc(e.error)}</div>`).join('')}</div>${rowTable(['日期','达人','平台','作品','播放'],r.preview.map(x=>[x.date,esc(cname(x.creator)),esc(x.platform),esc(x.title),integer(x.views)]))}`:''}</div><div class="panel sectiongap"><div class="panelhead"><div><h2>作品数据快照</h2><p>可核对原始来源；同一作品同日冲突不自动覆盖。</p></div></div>${rowTable(['日期','达人','平台','账号','作品','播放','点赞','评论','收藏','来源'],m.slice().sort((a,b)=>b.date.localeCompare(a.date)).slice(0,50).map(x=>[x.date,esc(cname(x.creator)),esc(x.platform),esc(x.account),esc(x.title),integer(x.views),integer(x.likes),integer(x.comments),integer(x.saves),esc(x.source)]))}</div><div class="cols half"><div>${panel('导入历史','若无有效新增，重复导入也会留下审计记录',rowTable(['时间','文件','新增','重复'],S.imports.map(x=>[x.date,esc(x.file),x.count,x.duplicates])))}</div>${admin()?`<div>${panel('操作审计','负责人可查看最近操作',`<div class="timeline">${S.audit.slice(0,9).map(a=>`<div class="timeline-row"><i class="dot"></i><div><b>${esc(a.detail||a.action)}</b><div class="tiny muted">${esc(a.date)} · ${a.role==='admin'?'负责人':'运营专员'}</div></div></div>`).join('')||empty('暂无操作记录')}</div>`)}</div>`:''}</div>`;
+return title('数据中心','使用合法导出的数据文件进行归集，校验达人、账号、日期、作品和重复项。',monthPicker()+action('↓ CSV导入模板','download-template','','btn')+action('↓ 示例数据','download-example','','btn'))+`<div class="statgrid">${stat('有效账号',S.accounts.length,'由达人资料关联','◉')}${stat('作品快照',m.length,'期间去重后作品数','▥')}${stat('有效播放记录',m.filter(x=>x.views!==null).length,'缺失值不视为零','✓')}${stat('期间有效播放',short(statViews(m)),'每作品最新快照合计','▶')}</div><div class="panel sectiongap"><div class="panelhead"><div><h2>导入作品快照</h2><p>支持 CSV（UTF-8/GB18030）和 XLSX，最多 1000 行、2MB；支持通用模板及抖音、小红书、视频号原始表。</p></div></div><div class="uploadbox"><b style="font-size:16px">选择平台后台导出的数据表</b><br><label class="btn" style="display:inline-block;margin:12px auto 8px" for="upload-file">${upload?"更换文件":"选择文件"}</label><input hidden id="upload-file" type="file" accept=".csv,.xlsx">${upload?`<div class="tiny">${esc(upload.filename)}</div>${r?.report?reportControls(r):""}`:''}<div class="actions" style="justify-content:center;margin-top:10px">${action('预览校验','preview-import','','btn primary',upload?'':'disabled')}${action('确认入库','commit-import','','btn',r&&!upload.dirty&&!r.pending?.length&&!r.errors.length?'':'disabled')}</div></div>${r&&!upload.dirty?`<div style="margin-top:12px" class="note ${r.errors.length?'warn':''}">${r.pending?.length?"初步识别：候选":"校验结果：新增"} ${r.new} 条 · 重复跳过 ${r.duplicates} 条 · 错误 ${r.errors.length} 条。${r.errors.map(e=>`<div>第 ${e.row} 行：${esc(e.error)}</div>`).join('')}</div>${r.report?reportTable(r.preview):rowTable(['日期','达人','平台','作品','播放'],r.preview.map(x=>[x.date,esc(cname(x.creator)),esc(x.platform),esc(x.title),integer(x.views)]))}`:''}</div>${reportHistory()}<div class="panel sectiongap"><div class="panelhead"><div><h2>作品数据快照</h2><p>可核对原始来源；同一作品同日冲突不自动覆盖。</p></div></div>${rowTable(['日期','达人','平台','账号','作品','播放','点赞','评论','收藏','来源'],m.slice().sort((a,b)=>b.date.localeCompare(a.date)).slice(0,50).map(x=>[x.date,esc(cname(x.creator)),esc(x.platform),esc(x.account),esc(x.title),integer(x.views),integer(x.likes),integer(x.comments),integer(x.saves),esc(x.source)]))}</div><div class="cols half"><div>${panel('导入历史','若无有效新增，重复导入也会留下审计记录',rowTable(['时间','文件','新增','重复'],S.imports.map(x=>[x.date,esc(x.file),x.count,x.duplicates])))}</div>${admin()?`<div>${panel('操作审计','负责人可查看最近操作',`<div class="timeline">${S.audit.slice(0,9).map(a=>`<div class="timeline-row"><i class="dot"></i><div><b>${esc(a.detail||a.action)}</b><div class="tiny muted">${esc(a.date)} · ${a.role==='admin'?'负责人':'运营专员'}</div></div></div>`).join('')||empty('暂无操作记录')}</div>`)}</div>`:''}</div>`;
 }
 const field=(label,name,value='',type='text',opts={})=>`<div class="field ${opts.full?'full':''}"><label>${esc(label)}</label>${type==='textarea'?`<textarea class="input" name="${name}" maxlength="300" ${opts.required===false?'':'required'}>${esc(value)}</textarea>`:type==='select'?`<select class="input" name="${name}" ${opts.required===false?'':'required'}>${(opts.options||[]).map(o=>`<option value="${attr(o[0])}" ${String(o[0])===String(value)?'selected':''}>${esc(o[1])}</option>`).join('')}</select>`:`<input class="input" type="${type}" name="${name}" value="${attr(value)}" ${opts.required===false?'':'required'} ${type==='number'?`min="0" step="${opts.step||'1'}"`:''} maxlength="150">`}</div>`;
 function modal(title,inner,wide=false){box.innerHTML=`<div class="modal-overlay"><section class="modal-box ${wide?'wide':''}"><div class="modal-head"><h2>${esc(title)}</h2>${action('×','close','','close')}</div>${inner}</section></div>`;box.querySelector('.modal-overlay').addEventListener('click',e=>{if(e.target===e.currentTarget)close()})}
@@ -130,7 +179,7 @@ function openDeal(id){const d=deal(id);if(!d)return;let i=stages.indexOf(d.stage
 function ledgerForm(id=''){let allowed=S.deals.filter(d=>['已签约','执行中','待验收','已验收'].includes(d.stage));if(!allowed.length)return showToast('没有已签约商单',true);if(id&&!allowed.some(d=>d.id===id))return showToast('仅已签约或执行中的商单可登记财务流水',true);if(!id)id=allowed[0].id;formModal('登记财务流水',field('关联商单','deal',id,'select',{options:allowed.map(d=>[d.id,d.title+' · '+cname(d.creator)])})+field('流水类型','type','receipt','select',{options:Object.entries(ledgerNames)})+field('发生日期','date',today(),'date')+field('金额（元）','amount','','number',{step:'0.01'})+field('流水说明','note','','textarea',{full:true}),'ledger_add',{},null,()=>{if(page==='deals')setTimeout(()=>openDeal(id),20)})}
 async function doAction(act,id){try{
 if(act==='nav'){page=id;detail='';search='';upload=null;close();render();return}
-if(act==='logout'){await api('/api/logout',{});login();return}
+if(act==='logout'){await api('/api/logout',{});upload=null;login();return}
 if(act==='close'){close();return}
 if(act==='back'){detail='';render();return}
 if(act==='search'){search=$('#search')?.value||'';render();return}
@@ -151,8 +200,8 @@ if(act==='edit-quote')return formModal('调整报价',field('报价（元）','q
 if(act==='confirm-revenue')return formModal('确认已验收商单收入',field('确认收入（元）','amount',deal(id).quote/100,'number',{step:'0.01'})+field('确认日期','date',today(),'date'),'deal_confirm',{id},null,()=>{if(page==='deals')setTimeout(()=>openDeal(id),20)});
 if(act==='ledger-new')return ledgerForm(id);
 if(act==='download-template'||act==='download-example'){let headers='日期,达人编号,平台,账号ID,作品ID,作品标题,播放量,点赞量,评论量,收藏量\n';let txt=headers+(act==='download-example'?'2026-12-31,D001,抖音,DY-A001,DEMO-IMPORT-001,示例导入作品,24000,1320,95,240\n2026-12-31,D002,抖音,DY-A002,DEMO-IMPORT-002,示例力量训练,35000,1680,120,370\n':'');let b=new Blob(['\uFEFF'+txt],{type:'text/csv;charset=utf-8'}),url=URL.createObjectURL(b),a=document.createElement('a');a.href=url;a.download=act==='download-example'?'演示作品数据.csv':'作品数据导入模板.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),500);return}
-if(act==='preview-import'){if(!upload)return;upload.result=await api('/api/import/preview',{filename:upload.filename,data:upload.data});render();showToast('已完成导入校验');return}
-if(act==='commit-import'){if(!upload?.result||upload.result.errors.length)return;const j=await mutate('import',{filename:upload.filename,data:upload.data});upload=null;render();showToast(j.message);return}
+if(act==='preview-import'){if(!upload)return;const current=upload,opts=current.options;const result=await api('/api/import/preview',{filename:current.filename,data:current.data,...opts});if(current!==upload||opts!==current.options)return;upload.result=result;upload.dirty=false;render();showToast('已完成导入校验');return}
+if(act==='commit-import'){if(!upload?.result||upload.dirty||upload.result.pending?.length||upload.result.errors.length)return;const j=await mutate('import',{filename:upload.filename,data:upload.data,...upload.options});upload=null;render();showToast(j.message);return}
 }catch(e){showToast(e.message,true)}}
 document.addEventListener('click',e=>{let b=e.target.closest('[data-act]');if(!b||b.disabled)return;e.preventDefault();doAction(b.dataset.act,b.dataset.id||'')});
 document.addEventListener('keydown',e=>{if(e.key==='Escape')close();if(e.key==='Enter'&&e.target.id==='search'){e.preventDefault();doAction('search','')}});

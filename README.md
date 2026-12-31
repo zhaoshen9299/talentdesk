@@ -19,7 +19,7 @@ A local-first interactive prototype for managing creators, multi-platform accoun
 | 内容中心 | 选题→脚本→拍摄→剪辑→审核→待发布→已发布；看板和日历 |
 | 商务中心 | 线索→洽谈→签约→执行→待验收→验收；独立商单 |
 | 财务中心 | 收入确认、分期回款、退款、达人分成、直接成本 |
-| 数据中心 | CSV/可选 XLSX 模板、预览校验、重复跳过、冲突拒绝 |
+| 数据中心 | 通用模板及[三平台原始表](docs/DATA-INTEGRATION.md)识别、预览、去重与独立归档 |
 | 演示权限 | 负责人、运营专员；服务端限制无权限的财务读写 |
 
 ![内容看板](docs/screenshots/content-board.png)

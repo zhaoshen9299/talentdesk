@@ -37,7 +37,17 @@ await click('.nav [data-id=finance]');await ensure('财务中心');await screens
 await click('.nav [data-id=data]');await ensure('导入作品快照');
 await ev("(()=>{let d=new DataTransfer();d.items.add(new File(['日期,达人编号,平台,账号ID,作品ID,作品标题,播放量,点赞量,评论量,收藏量\\n2026-12-31,D001,抖音,DY-A001,QA-UI-1,QA界面导入,10000,100,0,\\n'],'QA导入.csv',{type:'text/csv'}));let i=document.querySelector('#upload-file');i.files=d.files;i.dispatchEvent(new Event('change',{bubbles:true}));})()");
 await ensure('QA导入.csv');await click('[data-act=preview-import]');await ensure('新增 1 条');await screenshot('08-数据导入预览');await click('[data-act=commit-import]');await ensure('导入完成：新增 1 条');
+
+const native='视频描述,视频ID,发布时间,完播率,平均播放时长,播放量,推荐,喜欢,评论量,分享量,关注量,转发聊天和朋友圈,设为铃声,设为状态,设为朋友圈封面,企微链接点击次数,企微链接点击人数,添加到通讯录次数,添加到通讯录人数\nQA原始作品,00001,2026/01/01,25.0%,2.3秒,100,0,1,0,0,0,0,0,0,0,,,,';
+await ev("(()=>{let d=new DataTransfer();d.items.add(new File(["+JSON.stringify(native)+"],'native.csv'));let i=document.querySelector('#upload-file');i.files=d.files;i.dispatchEvent(new Event('change',{bubbles:true}));})()");
+await ensure('native.csv');await click('[data-act=preview-import]');await ensure('已识别 视频号');
+assert.ok(await ev("document.querySelector('[data-act=commit-import]').disabled"));
+for(const [key,value] of Object.entries({account:'WX-A004',kind:'区间数据',start:'2026-01-01',end:'2026-01-31'})){
+  await ev("(()=>{let el=document.querySelector('[data-report="+key+"]');el.value='"+value+"';el.dispatchEvent(new Event('change',{bubbles:true}));})()");
+}
+await click('[data-act=preview-import]');await ensure('QA原始作品');await screenshot('10-平台原始预览');
+await click('[data-act=commit-import]');await ensure('平台原始报表');
 await click('[data-act=logout]');await ensure('登录经营工作台');await ev("document.querySelector('#login-user').value='operator';document.querySelector('#login-user').dispatchEvent(new Event('change'))");await click('#login-form button[type=submit]');await ensure('运营专员');assert.equal(await ev("!!document.querySelector('.nav [data-id=finance]')"),false);assert.equal(await ev("!!document.querySelector('[data-act=new-deal]')"),false);await screenshot('09-运营权限视图');
-assert.equal(errors.length,0,errors.join(';'));ws.close();console.log('PASS: Edge browser: login, all six modules, create deal, sequential content/publish, acceptance, revenue, CSV import, role switching; 9 screenshots.');
+assert.equal(errors.length,0,errors.join(';'));ws.close();console.log('PASS: Edge browser: login, all six modules, create deal, sequential content/publish, acceptance, revenue, CSV import, role switching; native archive; 10 screenshots.');
 }
 run().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>{child.kill();browser.kill()});

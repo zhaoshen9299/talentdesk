@@ -193,8 +193,15 @@ def mutate(s,action,p,role):
     if action=='import':
         parsed=inspect_import(s,p)
         if parsed['errors']: raise ValueError('存在错误行，请先修正后导入（本次不入库）')
-        for row in parsed['new']:s['metrics'].append(row)
-        s['imports'].insert(0,dict(id=new_id('I'),date=today(),file=clean(p['filename'],'文件名',150),count=len(parsed['new']),duplicates=parsed['duplicates'],role=role))
+        if parsed.get('pending'): raise ValueError('请确认账号、统计口径和日期')
+        batch=new_id('I')
+        meta=parsed.get('report',{})
+        if meta:
+            meta['collected']=dt.datetime.now().isoformat(timespec='seconds')
+            s.setdefault('reports',[]).extend(dict(row,batch=batch) for row in parsed['new'])
+        else:
+            s['metrics'].extend(parsed['new'])
+        s['imports'].insert(0,dict(id=batch,**meta,date=today(),file=clean(p['filename'],'文件名',150),count=len(parsed['new']),duplicates=parsed['duplicates'],role=role))
         return {'message':f"导入完成：新增 {len(parsed['new'])} 条，跳过重复 {parsed['duplicates']} 条"}
     raise ValueError('不支持的操作')
 def metric_key(x): return (x['date'],x['platform'],x['account'],x['work'])
@@ -204,6 +211,7 @@ def inspect_import(s,p):
     except: raise ValueError('文件编码无效')
     if not raw or len(raw)>2_000_000: raise ValueError('文件为空或超过2MB')
     if filename.lower().endswith('.xlsx'):
+        encoding='XLSX'
         import zipfile
         try:
             with zipfile.ZipFile(io.BytesIO(raw)) as z:
@@ -211,21 +219,28 @@ def inspect_import(s,p):
             import openpyxl
             wb=openpyxl.load_workbook(io.BytesIO(raw),read_only=True,data_only=False,keep_links=False)
             sheet=wb.active; rows=[]
+            def cell_text(v):
+                if isinstance(v,dt.datetime):
+                    return v.date().isoformat() if rows and rows[0]==HEADERS else v.isoformat(' ')
+                if isinstance(v,dt.date):return v.isoformat()
+                return '' if v is None else str(v)
             for idx,r in enumerate(sheet.iter_rows(values_only=True)):
-                if idx>1000: raise ValueError('最多1000行')
-                rows.append([v.date().isoformat() if isinstance(v,dt.datetime) else v.isoformat() if isinstance(v,dt.date) else '' if v is None else str(v) for v in r])
+                if idx>1001: raise ValueError('最多1000行')
+                rows.append([cell_text(v) for v in r])
             wb.close()
         except ImportError: raise ValueError('本机缺少Excel解析库，请另存CSV')
         except ValueError:raise
         except Exception: raise ValueError('无法解析Excel，请使用模板')
     else:
-        try: txt=raw.decode('utf-8-sig')
+        try: txt=raw.decode('utf-8-sig'); encoding='UTF-8 BOM' if raw.startswith(b'\xef\xbb\xbf') else 'UTF-8'
         except UnicodeDecodeError:
-            try:txt=raw.decode('gb18030')
+            try:txt=raw.decode('gb18030'); encoding='GB18030'
             except:raise ValueError('CSV文件编码不支持')
         rows=list(csv.reader(io.StringIO(txt)))
+    if not rows or [v.strip() for v in rows[0]]!=HEADERS:
+        from platform_reports import inspect_report
+        return inspect_report(s,p,rows,raw,encoding)
     if len(rows)>1001: raise ValueError('最多1000行')
-    if not rows or [str(x).strip() for x in rows[0]]!=HEADERS:raise ValueError('表头不匹配，请下载模板且保留所有列')
     old={metric_key(x):x for x in s['metrics']}; new=[]; errors=[]; duplicates=0
     for i,row in enumerate(rows[1:],2):
         if not any(str(v).strip() for v in row):continue
@@ -292,7 +307,7 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/api/logout':SESSIONS.pop(token,None);return self.send(200,{'message':'已退出'})
             if path=='/api/import/preview':
                 result=inspect_import(self.server.store.read(),p)
-                return self.send(200,{'new':len(result['new']),'duplicates':result['duplicates'],'errors':result['errors'],'total':result['total'],'preview':result['new'][:6]})
+                return self.send(200,{**result,'new':len(result['new']),'preview':result.get('preview',result['new'][:6])})
             if path=='/api/action':
                 return self.send(200,self.server.store.update(p['action'],p.get('data',{}),role))
             return self.send(404,{'error':'不存在'})
