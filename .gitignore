@@ -1,0 +1,24 @@
+# Local data and credentials — never commit
+data/
+__pycache__/
+*.py[cod]
+*.sqlite*
+*.db
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.log
+*.token
+*.xlsx
+*.xls
+*.csv
+验收/
+node_modules/
+.venv/
+venv/
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
