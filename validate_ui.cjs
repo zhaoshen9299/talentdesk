@@ -19,7 +19,22 @@ const ensure=t=>wait(()=>has(t),'Missing UI text: '+t);
 async function screenshot(name){const r=await cmd('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});fs.writeFileSync(path.join(out,name+'.png'),Buffer.from(r.data,'base64'))}
 await cmd('Page.enable');await cmd('Runtime.enable');await cmd('Emulation.setDeviceMetricsOverride',{width:1440,height:1000,deviceScaleFactor:1,mobile:false});await cmd('Page.navigate',{url:'http://127.0.0.1:'+port+'/'});await ensure('登录经营工作台');await click('#login-form button[type=submit]');if(simulation){
   await ensure('年度模拟');await ensure('模拟·青柠');
-  await screenshot('11-年度模拟');
+  await ensure('经营趋势');await ensure('回款安排');
+  await screenshot('12-新版经营驾驶舱');
+  for(const key of ['rev','net','profit','out']){
+    const selector='[data-act=drill][data-id='+key+']';
+    const value=await ev("document.querySelector('"+selector+" .number').innerText");
+    await click(selector);assert.ok(await ev("document.querySelector('.modal-head').innerText.includes('"+value+"')"));
+    await click('[data-act=close]');
+  }
+  await click('[data-id=age0]');await ensure('约定回款日');await screenshot('13-逾期明细');
+  await click('#modal [data-act=deal-detail]');await ensure('商务合作详情');await click('[data-act=close]');
+  await ev("document.querySelector('[data-act=period][data-id=\"2026-11\"]').dispatchEvent(new MouseEvent('click',{bubbles:true}))");
+  assert.equal(await ev("document.querySelector('#month').value"),'2026-11');
+  await click('[data-id=works]');await ensure('快照日期');await click('[data-act=close]');
+  await click('[data-id=stage1]');await ensure('报价');await click('[data-act=close]');
+  await ev("document.querySelector('#month').value='all';document.querySelector('#month').dispatchEvent(new Event('change'))");
+  await ensure('全部期间 · 查看明细');
   await click('.nav [data-id=creators]');await ensure('共 30 位达人');
   await click('[data-act=creator-detail][data-id=SIM-D01]');await ensure('全年记录');
   await click('[data-act=reset-sim]');await click('[data-act=confirm-sim]');await ensure('已恢复年度模拟数据');

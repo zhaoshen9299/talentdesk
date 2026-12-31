@@ -80,7 +80,126 @@ const max=Math.max(...data.map(e=>e[1]),1),W=650,H=225,left=51,bottom=185,top=20
 let lines=[0,.25,.5,.75,1].map(k=>{let y=bottom-(bottom-top)*k;return `<line x1="${left}" y1="${y}" x2="${W-15}" y2="${y}" stroke="#e6eeee"/><text x="${left-7}" y="${y+4}" text-anchor="end">${short(max*k)}</text>`}).join('');
 return `<svg class="chart" viewBox="0 0 ${W} ${H}" aria-label="作品记录播放量按日期"><defs><linearGradient id="g" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#F3B9BB"/><stop offset="1" stop-color="#D71920"/></linearGradient></defs>${lines}${data.map(([d,v],i)=>{let x=left+step*i+(step-bw)/2,h=(bottom-top)*v/max;return `<rect x="${x}" y="${bottom-h}" width="${bw}" height="${h}" rx="5" fill="url(#g)"><title>${d}：${integer(v)}</title></rect><text text-anchor="middle" x="${x+bw/2}" y="${bottom+21}">${esc(d.slice(5))}</text>`}).join('')}</svg>`
 }
+function shiftMonth(key,n){
+  const [year,m]=key.split('-').map(Number);
+  return new Date(Date.UTC(year,m-1+n,1)).toISOString().slice(0,7)
+}
+function monthStats(key){
+  const ds=S.deals.filter(d=>d.confirmedDate?.startsWith(key));
+  const rows=S.ledger.filter(l=>l.date.startsWith(key));
+  const sum=type=>rows.filter(l=>l.type===type).reduce((v,l)=>v+l.amount,0);
+  const rev=ds.reduce((v,d)=>v+d.confirmed,0);
+  return {rev,net:sum('receipt')-sum('refund'),profit:rev-sum('share')-sum('cost'),known:!!(ds.length||rows.length)}
+}
+function comparison(k,now){
+  if(month==='all')return '全部期间 · 查看明细';
+  return [[-1,'环比'],[-12,'同比']].map(([n,name])=>{
+    const base=monthStats(shiftMonth(month,n));
+    if(!base.known||base[k]<=0||!monthStats(month).known)return name+' —';
+    const delta=now/base[k]-1;
+    return name+' '+(delta>0?'+':'')+percent(delta)
+  }).join('　')
+}
+function businessChart(){
+  const end=month==='all'?[...S.ledger.map(x=>x.date),...S.deals.map(d=>d.confirmedDate||'')].sort().pop()?.slice(0,7)||today().slice(0,7):month;
+  const data=Array.from({length:12},(_,i)=>{const key=shiftMonth(end,i-11);return {key,...monthStats(key)}});
+  if(!data.some(d=>d.known))return empty('过去十二个月暂无财务记录');
+  const vals=data.flatMap(d=>[d.rev,d.net,d.profit]);
+  const hi=Math.max(1,...vals),lo=Math.min(0,...vals),y=v=>182-158*(v-lo)/(hi-lo);
+  const grid=Array.from({length:5},(_,i)=>{
+    const value=lo+(hi-lo)*i/4;
+    return `<line x1="49" x2="660" y1="${y(value)}" y2="${y(value)}" stroke="#eee"/><text x="43" y="${y(value)+4}" text-anchor="end">${+(value/1e6).toFixed(2)}</text>`
+  }).join('');
+  return `<svg class="chart" viewBox="0 0 670 220" aria-label="近十二个月收入、回款与贡献利润，单位万元">${grid}${data.map((d,i)=>{
+    const x=75+i*50;
+    const marks=[['rev','#d71920'],['net','#32373e'],['profit','#cd9145']].map(([key,color],j)=>
+      `<rect x="${x-16+j*11}" y="${Math.min(y(d[key]),y(0))}" width="9" height="${Math.abs(y(0)-y(d[key]))}" rx="2" fill="${color}"/>`).join('');
+    return `<g class="period" data-act="period" data-id="${d.key}"><title>${d.key} · ${d.known?'收入 ¥'+fmt(d.rev)+' / 净回款 ¥'+fmt(d.net)+' / 贡献利润 ¥'+fmt(d.profit):'暂无记录'}</title><rect x="${x-24}" y="9" width="48" height="202" fill="${month===d.key?'#fff1f1':'transparent'}"/>${d.known?marks:`<text x="${x}" y="170" text-anchor="middle">—</text>`}<text x="${x}" y="203" text-anchor="middle">${d.key.slice(5)}月</text></g>`
+  }).join('')}</svg>`
+}
+function openBalances(){
+  const receipts=new Map();
+  for(const l of S.ledger)if(['receipt','refund'].includes(l.type))
+    receipts.set(l.deal,(receipts.get(l.deal)||0)+(l.type==='receipt'?l.amount:-l.amount));
+  return S.deals.filter(d=>d.confirmedDate).map(d=>({
+    d,balance:d.confirmed-(receipts.get(d.id)||0),
+    days:d.paymentDue?Math.round((Date.parse(today())-Date.parse(d.paymentDue))/86400000):null
+  })).filter(x=>x.balance>0).sort((a,b)=>(b.days??-Infinity)-(a.days??-Infinity))
+}
+const ageBands=[
+  ['逾期 31 天以上',n=>n>30],['逾期 1–30 天',n=>n>0&&n<=30],
+  ['未来 30 天到期',n=>n!==null&&n<=0&&n>=-30],['30 天后到期',n=>n< -30],['未约定回款日',n=>n===null]
+];
+const sumDue=rows=>rows.reduce((n,x)=>n+x.balance,0);
+function drill(key){
+  if(!admin())return;
+  const amount=n=>'¥'+fmt(n);
+  let body,heading;
+  if(key==='out'||key.startsWith('age')){
+    const band=ageBands[Number(key.slice(3))];
+    const rows=openBalances().filter(x=>key==='out'||band[1](x.days));
+    heading=(key==='out'?'应收余额':band[0])+' · '+amount(sumDue(rows));
+    body=rowTable(['商单','品牌','约定回款日','未收余额'],rows.map(({d,balance})=>[link(d.title,'deal-detail',d.id),esc(d.brand),esc(d.paymentDue||'未约定'),amount(balance)]))
+  }else if(key.startsWith('stage')){
+    heading=stages[Number(key.slice(5))];
+    body=rowTable(['商单','品牌','达人','报价'],S.deals.filter(d=>d.stage===heading).map(d=>[link(d.title,'deal-detail',d.id),esc(d.brand),esc(cname(d.creator)),amount(d.quote)]))
+  }else if(key==='works'){
+    heading='作品表现 · 每个作品取期间最新快照';
+    body=rowTable(['快照日期','作品','达人','平台','播放'],selectedMetrics().sort((a,b)=>(b.views??-1)-(a.views??-1)).map(m=>[esc(m.date),S.tasks.some(t=>t.id===m.work&&t.account===m.account)?link(m.title,'task-detail',m.work):esc(m.title),esc(cname(m.creator)),esc(m.platform),integer(m.views)]))
+  }else{
+    const rows=key==='net'?[]:S.deals.filter(d=>d.confirmedDate&&inMonth(d.confirmedDate)).map(d=>[d.confirmedDate,d,'确认收入',d.confirmed]);
+    for(const l of S.ledger.filter(l=>inMonth(l.date))){
+      if((key==='net'&&['receipt','refund'].includes(l.type))||(key==='profit'&&['share','cost'].includes(l.type)))
+        rows.push([l.date,deal(l.deal),ledgerNames[l.type],l.type==='receipt'?l.amount:-l.amount])
+    }
+    heading={rev:'已确认收入',net:'净回款',profit:'贡献利润'}[key]+' · '+amount(rows.reduce((n,r)=>n+r[3],0));
+    body=rowTable(['日期','商单','项目','金额'],rows.sort((a,b)=>b[0].localeCompare(a[0])).map(([date,d,name,n])=>[esc(date),link(d.title,'deal-detail',d.id),name,amount(n)]))
+  }
+  modal(heading,body,true)
+}
+
+function overview(){
+  const t=totals(S.deals), balances=openBalances(), works=selectedMetrics();
+  const rank=S.creators.map(c=>({c,...totals(S.deals.filter(d=>d.creator===c.id))})).sort((a,b)=>b.profit-a.profit);
+  const top=[...rank].sort((a,b)=>b.rev-a.rev).slice(0,3).reduce((s,x)=>s+x.rev,0);
+  const cards=[['rev','已确认收入'],['net','净回款'],['profit','贡献利润'],['out','应收余额 · 全量']].map(([key,name])=>
+    `<button class="stat overview-stat ${key==='out'?'warn':''}" data-act="drill" data-id="${key}"><span class="label">${name}<span class="ic">↗</span></span><div class="number">¥${fmt(t[key])}</div><div class="hint">${key==='out'?'其中逾期 ¥'+fmt(sumDue(balances.filter(x=>x.days>0))):comparison(key,t[key])}</div></button>`).join('');
+  const ages=ageBands.map(([name,match],i)=>{
+    const rows=balances.filter(x=>match(x.days)),n=sumDue(rows);
+    return `<button class="overview-line" data-act="drill" data-id="age${i}">${bar(name+' · '+rows.length+' 单','¥'+fmt(n),t.out?100*n/t.out:0,i<2?'warn':'')}</button>`
+  }).join('');
+  const pipeline=stages.slice(0,5).map((name,i)=>{
+    const rows=S.deals.filter(d=>d.stage===name);
+    return [link(name,'drill','stage'+i),rows.length,'¥'+fmt(rows.reduce((n,d)=>n+d.quote,0))]
+  });
+  const imminent=S.creators.filter(c=>c.contractEnd&&Date.parse(c.contractEnd)-Date.parse(today())<=30*86400000);
+  const latest=new Map();
+  for(const x of S.tasks)if(x.published&&x.published>(latest.get(x.account)||''))latest.set(x.account,x.published);
+  const inactive=S.accounts.filter(a=>latest.has(a.id)&&Date.parse(today())-Date.parse(latest.get(a.id))>=14*86400000);
+  const warnings=[...imminent.map(c=>[c.contractEnd<today()?'合约已到期':'合约将到期',link(c.name,'creator-detail',c.id),c.contractEnd]),
+    ...overdue().map(w=>['交付逾期',link(w.title,w.act,w.id),w.due]),
+    ...inactive.map(a=>['停更 ≥ 14 天',link(cname(a.creator)+' · '+a.platform,'creator-detail',a.creator),latest.get(a.id)])];
+  const valid=works.filter(x=>x.views!=null).map(x=>x.views).sort((a,b)=>a-b);
+  const median=valid.length?(valid[Math.floor((valid.length-1)/2)]+valid[Math.floor(valid.length/2)])/2:null;
+  const metrics=[...new Set(works.map(x=>x.platform))].map(p=>{
+    const rows=works.filter(x=>x.platform===p);
+    return [esc(p),rows.length,integer(statViews(rows)),integer(metricSum(rows,'likes')),integer(metricSum(rows,'comments'))]
+  });
+  return title('经营驾驶舱','收入按确认日，回款和成本按流水日。应收、商机与风险反映当前状态。',monthPicker()+action('新建商单','new-deal','','btn primary'))+
+    `<div class="statgrid">${cards}</div><div class="cols overview-cols">
+    ${panel('经营趋势','截至所选月份的近 12 个月 · 万元 · 点击月份切换',businessChart(),'<div class="series"><b>收入</b><b>净回款</b><b>贡献利润</b></div>')}
+    ${panel('回款安排','按约定回款日分组，未约定日期不推算逾期',ages)}</div>
+    <div class="cols overview-cols">
+    ${panel('达人贡献','按贡献利润排序 · 收入前三位合计占比 '+percent(t.rev?top/t.rev:null),'<div class="overview-list">'+rowTable(['达人','收入','贡献利润','利润率','全量应收'],rank.map(x=>[link(x.c.name,'creator-detail',x.c.id),'¥'+fmt(x.rev),'¥'+fmt(x.profit),percent(x.margin),'¥'+fmt(x.out)]))+'</div>')}
+    ${panel('商务进度','在谈及履约中的报价不计入收入',rowTable(['当前阶段','商单数','报价合计'],pipeline),action('查看商单','nav','deals','btn small'))}</div>
+    <div class="cols overview-cols">
+    ${panel('内容表现','有效播放 '+valid.length+' / '+works.length+' · 单篇播放中位数 '+integer(median),rowTable(['平台','作品','播放','点赞','评论'],metrics),action('作品明细','drill','works','btn small'))}
+    ${panel('经营风险','合约到期日、交付截止日或最近发布日期','<div class="overview-list">'+rowTable(['事项','对象','日期'],warnings)+'</div>')}</div>
+    <div class="note">贡献利润扣除达人分成和直接成本，未分摊公共成本。内容仅取期间内每个作品的最新通用快照。缺少可比基期或基期非正时，增幅显示为 —。</div>`
+}
+
 function dashboard(){
+if(admin())return overview();
 let t=admin()?totals(S.deals):null,m=selectedMetrics(),waiting=overdue(),active=S.deals.filter(d=>!['已验收','已取消'].includes(d.stage)),rank=S.creators.map(c=>({c, t:admin()?totals(S.deals.filter(d=>d.creator===c.id)):null,views:statViews(selectedMetrics(c.id))})).sort((a,b)=>admin()?b.t.profit-a.t.profit:(b.views||0)-(a.views||0));
 const cards=admin()?[stat('已确认收入','¥'+fmt(t.rev),'按收入确认日期统计','¥'),stat('净回款','¥'+fmt(t.net),'期间实收减退款','↙'),stat('贡献利润','¥'+fmt(t.profit),'确认收入−分成−直接成本','↑'),stat('应收余额 · 全量','¥'+fmt(t.out),'已确认收入未收余额','!',t.out>0)]:[stat('签约达人',integer(S.creators.length),'演示档案数','◎'),stat('平台账号',integer(S.accounts.length),'一名达人可挂多个账号','◉'),stat('推进中商单',integer(active.length),'不含验收或取消','▤'),stat('逾期事项',integer(waiting.length),'按当前演示日期判断','!',waiting.length>0)];
 let rankRows=rank.map(({c,t,views},i)=>[`${i+1}`,`<span class="maincell">${link(c.name,'creator-detail',c.id)}</span><div class="subcell">${esc(c.niche)}</div>`,integer(views),...(admin()?[`¥${fmt(t.rev)}`,`<span class="${t.profit>=0?'positive':'negative'}">¥${fmt(t.profit)}</span>`,percent(t.margin),`¥${fmt(t.out)}`]:[]),label(c.status)]);
@@ -181,6 +300,8 @@ function openTask(id){const t=find(S.tasks,id);if(!t)return;let index=taskStages
 function openDeal(id){const d=deal(id);if(!d)return;let i=stages.indexOf(d.stage),next=i<5?stages[i+1]:null,ts=S.tasks.filter(t=>t.deal===id),t=admin()?totals([d],false):null;modal('商务合作详情',`<div class="eyebrow">${esc(d.id)} / COMMERCIAL DEAL</div><h2 style="margin:8px 0">${esc(d.title)}</h2>${d.stage==='已取消'?label(d.stage):stepper(stages.slice(0,6),d.stage)}<div class="details"><div class="detailbox">合作品牌<b>${esc(d.brand)}</b></div><div class="detailbox">达人<b>${esc(cname(d.creator))}</b></div><div class="detailbox">渠道账号<b>${esc(d.account)}</b></div><div class="detailbox">负责人<b>${esc(d.owner)}</b></div><div class="detailbox">交付截止<b>${d.due}</b></div>${admin()?`<div class="detailbox">当前报价<b>¥${fmt(d.quote)}</b></div>`:''}</div>${admin()?`<div class="details" style="margin-top:10px"><div class="detailbox">确认收入<b>¥${fmt(t.rev)}</b></div><div class="detailbox">净回款<b>¥${fmt(t.net)}</b></div><div class="detailbox">应收余额<b>¥${fmt(t.out)}</b></div></div>`:''}<div style="margin-top:16px"><div class="panelhead"><h2>交付任务</h2>${!['待验收','已验收','已取消'].includes(d.stage)?action('+ 新建交付','new-task',id,'btn small'):''}</div>${rowTable(['内容任务','发布状态','截止日期'],ts.map(x=>[link(x.title,'task-detail',x.id),label(x.status),x.due]))}</div><p class="subtitle">${esc(d.notes)}</p>${next==='待验收'&&(!ts.length||ts.some(t=>t.status!=='已发布'))?'<div class="note warn">待验收门槛：至少一项交付，并且所有关联内容已确认发布。</div>':''}<div class="modal-footer">${next?action('推进到 '+next,'deal-advance',id,'btn primary'):''}${admin()&&d.stage==='已验收'&&!d.confirmedDate?action('确认收入','confirm-revenue',id,'btn primary'):''}${admin()&&['已签约','执行中','待验收','已验收'].includes(d.stage)?action('新增流水','ledger-new',id,'btn'):''}${admin()&&next?action('修改报价','edit-quote',id,'btn'):''}${admin()&&next?action('取消商单','cancel-deal',id,'btn danger'):''}${action('关闭','close','','btn')}</div>`,true)}
 function ledgerForm(id=''){let allowed=S.deals.filter(d=>['已签约','执行中','待验收','已验收'].includes(d.stage));if(!allowed.length)return showToast('没有已签约商单',true);if(id&&!allowed.some(d=>d.id===id))return showToast('仅已签约或执行中的商单可登记财务流水',true);if(!id)id=allowed[0].id;formModal('登记财务流水',field('关联商单','deal',id,'select',{options:allowed.map(d=>[d.id,d.title+' · '+cname(d.creator)])})+field('流水类型','type','receipt','select',{options:Object.entries(ledgerNames)})+field('发生日期','date',today(),'date')+field('金额（元）','amount','','number',{step:'0.01'})+field('流水说明','note','','textarea',{full:true}),'ledger_add',{},null,()=>{if(page==='deals')setTimeout(()=>openDeal(id),20)})}
 async function doAction(act,id){try{
+if(act==='drill')return drill(id);
+if(act==='period'){month=id;render();return}
 if(act==='reset-sim'){
   modal('恢复年度模拟数据',`<p>仅清除当前模拟库的修改和导入记录，恢复初始的 30 位达人和全年业务数据。此操作无法撤销。</p><div class="modal-footer">${action('取消','close')}${action('确认重置','confirm-sim',S.revision,'btn primary')}</div>`);
   return
