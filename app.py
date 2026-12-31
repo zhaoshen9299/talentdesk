@@ -293,9 +293,13 @@ class Handler(BaseHTTPRequestHandler):
     def send(self,code,obj):
         data=json.dumps(obj,ensure_ascii=False).encode()
         self.send_response(code);self.send_header('Content-Type','application/json; charset=utf-8');self.send_header('Content-Length',str(len(data)));self.send_header('Cache-Control','no-store');self.end_headers();self.wfile.write(data)
+    def session_name(self):
+        if self.server.store.simulate:
+            return f'mcn_sim_{self.server.server_port}'
+        return 'mcn_demo'
     def role(self):
         cookies=self.headers.get('Cookie','')
-        token=next((x.split('=',1)[1] for x in cookies.split('; ') if x.startswith('mcn_demo=')),'')
+        token=next((x.split('=',1)[1] for x in cookies.split('; ') if x.startswith(self.session_name()+'=')),'')
         return SESSIONS.get(token),token
     def do_GET(self):
         path=urlparse(self.path).path
@@ -322,7 +326,7 @@ class Handler(BaseHTTPRequestHandler):
                 found=next((k for k,(u,v) in USERS.items() if u==user and v==pw),None)
                 if not found:return self.send(401,{'error':'演示账号或密码不正确'})
                 token=secrets.token_urlsafe(32);SESSIONS[token]='admin' if user=='admin' else 'operator'
-                data=json.dumps({'message':'登录成功'}).encode();self.send_response(200);self.send_header('Set-Cookie',f'mcn_demo={token}; HttpOnly; SameSite=Strict; Path=/');self.send_header('Content-Type','application/json; charset=utf-8');self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data);return
+                data=json.dumps({'message':'登录成功'}).encode();self.send_response(200);self.send_header('Set-Cookie',f'{self.session_name()}={token}; HttpOnly; SameSite=Strict; Path=/');self.send_header('Content-Type','application/json; charset=utf-8');self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data);return
             role,token=self.role()
             if not role:return self.send(401,{'error':'请登录'})
             if path=='/api/logout':SESSIONS.pop(token,None);return self.send(200,{'message':'已退出'})
