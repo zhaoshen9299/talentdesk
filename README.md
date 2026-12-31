@@ -4,9 +4,11 @@ A local-first interactive prototype for managing creators, multi-platform accoun
 
 面向 MCN 机构的经营管理原型，把分散的内容、商务和财务数据串成业务闭环，而不是再做一个单纯的数据大屏。
 
-**V0.1（2026-12-31）**：本机运行，达人、品牌、订单和作品均为虚构演示数据。非正式财务系统，尚未接入真实平台 API。
+**V0.1 · 米兰怀天品牌版（2026-12-31）**：本机运行，达人、品牌、订单和作品均为虚构演示数据。非正式财务系统，尚未接入真实平台 API。
 
 ![经营总览](docs/screenshots/dashboard.png)
+
+[登录页预览](docs/screenshots/login.png) · [品牌主题说明](docs/BRANDING.md)
 
 ## 已实现
 
