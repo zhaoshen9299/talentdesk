@@ -69,7 +69,13 @@ assert.ok(await ev("document.querySelector('[data-act=commit-import]').disabled"
 for(const [key,value] of Object.entries({account:'WX-A004',kind:'区间数据',start:'2026-01-01',end:'2026-01-31'})){
   await ev("(()=>{let el=document.querySelector('[data-report="+key+"]');el.value='"+value+"';el.dispatchEvent(new Event('change',{bubbles:true}));})()");
 }
-await click('[data-act=preview-import]');await ensure('QA原始作品');await screenshot('10-平台原始预览');
+await ensure('校验通过，可以确认入库');await ensure('QA原始作品');
+assert.equal(await ev("document.querySelector('[data-act=commit-import]').disabled"),false);
+await ev("(()=>{const el=document.querySelector('[data-report=end]');el.value='2025-12-31';el.dispatchEvent(new Event('input',{bubbles:true}))})()");
+await ensure('统计区间无效');
+assert.ok(await ev("document.querySelector('[data-act=commit-import]').disabled"));
+await ev("(()=>{const el=document.querySelector('[data-report=end]');el.value='2026-01-31';el.dispatchEvent(new Event('input',{bubbles:true}))})()");
+await ensure('校验通过，可以确认入库');await screenshot('10-平台原始预览');
 await click('[data-act=commit-import]');await ensure('平台原始报表');
 await click('[data-act=logout]');await ensure('登录经营工作台');await ev("document.querySelector('#login-user').value='operator';document.querySelector('#login-user').dispatchEvent(new Event('change'))");await click('#login-form button[type=submit]');await ensure('运营专员');assert.equal(await ev("!!document.querySelector('.nav [data-id=finance]')"),false);assert.equal(await ev("!!document.querySelector('[data-act=new-deal]')"),false);await screenshot('09-运营权限视图');
 assert.equal(errors.length,0,errors.join(';'));ws.close();console.log('PASS: Edge browser: login, all six modules, create deal, sequential content/publish, acceptance, revenue, CSV import, role switching; native archive; 10 screenshots.');
